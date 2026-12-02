@@ -3,97 +3,115 @@ from pathlib import Path
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 ROOT = Path(__file__).resolve().parent
-MOCKS = 8
-TARGET = {1:48,2:40,3:32,4:40,5:48,6:24,7:40,8:64,9:32,10:32,11:40,12:40}
+# category: source folder, number of mocks, shuffle seed, questions per unit
+CATS = [
+    {'name': 'basic', 'dir': 'source', 'mocks': 8, 'seed': 1000,
+     'target': {1:48,2:40,3:32,4:40,5:48,6:24,7:40,8:64,9:32,10:32,11:40,12:40}},
+    {'name': 'advanced', 'dir': 'source/adv', 'mocks': 5, 'seed': 2000,
+     'target': {1:30,2:25,3:20,4:25,5:30,6:15,7:25,8:40,9:20,10:20,11:25,12:25}},
+]
 
-qs, gl, errors = [], [], []
-for u in range(1, 13):
-    f = ROOT / 'source' / f'unit{u:02d}.txt'
-    deck, cur = None, None
-    for ln, line in enumerate(f.read_text(encoding='utf-8-sig').splitlines(), 1):
-        line = line.rstrip()
-        if not line:
-            continue
-        c, body = line[0], line[1:].strip()
-        where = f'{f.name}:{ln}'
-        if c == '@':
-            deck = body
-        elif c == '#':
-            page, text = body.split('|', 1)
-            cur = {'u': u, 'deck': deck, 'page': int(page), 'q': text.strip(), 'c': [], 'e': '', 'src': where}
-            qs.append(cur)
-        elif c in '*-':
-            if c == '*' and cur['c']:
-                errors.append(f'{where} correct choice not first')
-            cur['c'].append(body)
-        elif c == '=':
-            cur['e'] = body
-        elif c == '+':
-            term, definition, ref = body.split('|')
-            d, p = ref.split(':') if ':' in ref else (deck, ref)
-            gl.append({'u': u, 't': term.strip(), 'd': definition.strip(), 'img': f'slides/{d}/{int(p)}.webp'})
-        else:
-            errors.append(f'{where} unknown line: {line[:40]}')
+gl, errors, seen = [], [], {}
 
-seen = {}
-for q in qs:
-    if len(q['c']) != 4: errors.append(f"{q['src']} has {len(q['c'])} choices")
-    if len(set(q['c'])) != len(q['c']): errors.append(f"{q['src']} duplicate choices")
-    if not q['e']: errors.append(f"{q['src']} no explanation")
-    if not (ROOT/'slides'/q['deck']/f"{q['page']}.webp").exists(): errors.append(f"{q['src']} missing slide {q['deck']}/{q['page']}")
-    if re.search(r'สไลด์|หน้านี้', q['q'] + ''.join(q['c'])): errors.append(f"{q['src']} refers to slides: {q['q']}")
-    if q['q'] in seen: errors.append(f"{q['src']} duplicate question of {seen[q['q']]}")
-    seen[q['q']] = q['src']
+def parse(folder):
+    qs = []
+    for u in range(1, 13):
+        f = ROOT / folder / f'unit{u:02d}.txt'
+        deck, cur = None, None
+        for ln, line in enumerate(f.read_text(encoding='utf-8-sig').splitlines(), 1):
+            line = line.rstrip()
+            if not line:
+                continue
+            c, body = line[0], line[1:].strip()
+            where = f'{folder}/{f.name}:{ln}'
+            if c == '@':
+                deck = body
+            elif c == '#':
+                page, text = body.split('|', 1)
+                cur = {'u': u, 'deck': deck, 'page': int(page), 'q': text.strip().replace(chr(92) + 'n', chr(10)), 'c': [], 'e': '', 'src': where}
+                qs.append(cur)
+            elif c in '*-':
+                if c == '*' and cur['c']:
+                    errors.append(f'{where} correct choice not first')
+                cur['c'].append(body)
+            elif c == '=':
+                cur['e'] = body
+            elif c == '+':
+                term, definition, ref = body.split('|')
+                d, p = ref.split(':') if ':' in ref else (deck, ref)
+                gl.append({'u': u, 't': term.strip(), 'd': definition.strip(), 'img': f'slides/{d}/{int(p)}.webp'})
+            else:
+                errors.append(f'{where} unknown line: {line[:40]}')
+    return qs
+
+out = []
+for cat in CATS:
+    qs = parse(cat['dir'])
+    for q in qs:
+        if len(q['c']) != 4: errors.append(f"{q['src']} has {len(q['c'])} choices")
+        if len(set(q['c'])) != len(q['c']): errors.append(f"{q['src']} duplicate choices")
+        if not q['e']: errors.append(f"{q['src']} no explanation")
+        if not (ROOT/'slides'/q['deck']/f"{q['page']}.webp").exists(): errors.append(f"{q['src']} missing slide {q['deck']}/{q['page']}")
+        if re.search(r'สไลด์|หน้านี้', q['q'] + ''.join(q['c'])): errors.append(f"{q['src']} refers to slides: {q['q']}")
+        if q['q'] in seen: errors.append(f"{q['src']} duplicate question of {seen[q['q']]}")
+        seen[q['q']] = q['src']
+
+    target, n = cat['target'], cat['mocks']
+    count = {u: sum(q['u'] == u for q in qs) for u in target}
+    print(f"== {cat['name']}: total {len(qs)}")
+    print('per unit (have/target):', {u: f'{count[u]}/{target[u]}' for u in target})
+    for u in target:
+        if count[u] != target[u]: errors.append(f"{cat['name']} unit {u}: {count[u]} questions, target {target[u]}")
+
+    # spread each unit across the mocks, in slide order so every mock covers the whole unit
+    mocks = [[] for _ in range(n)]
+    for u in target:
+        unit = sorted((q for q in qs if q['u'] == u), key=lambda q: (q['deck'], q['page']))
+        for i, q in enumerate(unit):
+            mocks[i % n].append(q)
+
+    built = []
+    for m, mock in enumerate(mocks):
+        rng = random.Random(cat['seed'] + m)
+        slots = [i % 4 for i in range(len(mock))]
+        rng.shuffle(slots)
+        items = []
+        for q, slot in zip(mock, slots):
+            r = random.Random(hashlib.md5(q['q'].encode()).hexdigest())
+            wrong = q['c'][1:]
+            r.shuffle(wrong)
+            choices = wrong[:slot] + [q['c'][0]] + wrong[slot:]
+            items.append({'id': hashlib.md5(q['q'].encode()).hexdigest()[:8], 'u': q['u'], 'q': q['q'], 'c': choices,
+                          'a': slot, 'e': q['e'], 'img': f"slides/{q['deck']}/{q['page']}.webp"})
+        built.append(items)
+    out.append(built)
+
+    print('mock sizes', [len(m) for m in built])
+    print('answer positions', [[sum(q['a']==i for q in m) for i in range(4)] for m in built])
+    longest = [q for q in qs if len(q['c'][0]) > max(len(x) for x in q['c'][1:])]
+    obvious = [q for q in longest if len(q['c'][0]) >= 1.3 * max(len(x) for x in q['c'][1:])]
+    print(f'correct choice is strictly the longest in {len(longest)}/{len(qs)}, much longer in {len(obvious)}')
+    if '-v' in sys.argv and cat['name'] == 'advanced':
+        for q in obvious: print('  ', q['src'], q['c'][0])
+
+ids = [q['id'] for cat in out for m in cat for q in m]
+if len(ids) != len(set(ids)): errors.append('duplicate question id')
 for g in gl:
     if not (ROOT/g['img']).exists(): errors.append(f"glossary {g['t']} missing {g['img']}")
-
 seen_t = {}
 for g in gl:
     k = re.sub(r'\s*\(.*?\)', '', g['t']).strip().lower()
-    if k in seen_t: print('dup glossary:', g['t'], 'u', g['u'], '<->', seen_t[k]['t'], 'u', seen_t[k]['u'])
-    else: seen_t[k] = g
+    seen_t.setdefault(k, g)
 gl = list(seen_t.values())
+print('glossary', len(gl))
 
-count = {u: sum(q['u'] == u for q in qs) for u in TARGET}
-print('per unit (have/target):', {u: f'{count[u]}/{TARGET[u]}' for u in TARGET})
-print('total', len(qs), 'glossary', len(gl))
-for u in TARGET:
-    if count[u] != TARGET[u]: errors.append(f'unit {u}: {count[u]} questions, target {TARGET[u]}')
 if errors:
     print('\n'.join(errors))
     sys.exit(1)
 
-# spread each unit across the mocks, in slide order so every mock covers the whole unit
-mocks = [[] for _ in range(MOCKS)]
-for u in TARGET:
-    unit = sorted((q for q in qs if q['u'] == u), key=lambda q: (q['deck'], q['page']))
-    per = TARGET[u] // MOCKS
-    for i, q in enumerate(unit):
-        mocks[i % MOCKS].append(q)
-
-out = []
-for m, mock in enumerate(mocks):
-    rng = random.Random(1000 + m)
-    slots = [i % 4 for i in range(len(mock))]
-    rng.shuffle(slots)
-    items = []
-    for q, slot in zip(mock, slots):
-        r = random.Random(hashlib.md5(q['q'].encode()).hexdigest())
-        wrong = q['c'][1:]
-        r.shuffle(wrong)
-        choices = wrong[:slot] + [q['c'][0]] + wrong[slot:]
-        items.append({'id': hashlib.md5(q['q'].encode()).hexdigest()[:8], 'u': q['u'], 'q': q['q'], 'c': choices,
-                      'a': slot, 'e': q['e'], 'img': f"slides/{q['deck']}/{q['page']}.webp"})
-    out.append(items)
-
-print('mock sizes', [len(m) for m in out])
-print('per-unit per mock', [[sum(q['u']==u for q in m) for u in TARGET] for m in out])
-print('answer positions', [[sum(q['a']==i for q in m) for i in range(4)] for m in out])
-longest = sum(1 for q in qs if len(q['c'][0]) > max(len(x) for x in q['c'][1:]))
-print(f'correct choice is strictly the longest in {longest}/{len(qs)}')
-
 data = ROOT / 'data'
 data.mkdir(exist_ok=True)
-(data/'questions.js').write_text('window.QUIZ=' + json.dumps(out, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8')
-(data/'glossary.js').write_text('window.GLOSSARY=' + json.dumps(gl, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8')
+dump = lambda v: json.dumps(v, ensure_ascii=False, separators=(',', ':'))
+(data/'questions.js').write_text('window.QUIZ=' + dump(out[0]) + ';\nwindow.QUIZ_ADV=' + dump(out[1]) + ';\n', encoding='utf-8')
+(data/'glossary.js').write_text('window.GLOSSARY=' + dump(gl) + ';\n', encoding='utf-8')
 print('written')

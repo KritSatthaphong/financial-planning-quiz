@@ -56,7 +56,7 @@ main{max-width:860px;margin:0 auto;padding:1rem 1rem 4rem}
 .chip.bad{background:var(--bad-soft);color:var(--bad)}
 .chip.flag{background:var(--flag-soft);color:var(--flag)}
 
-.qtext{font-size:1.12rem;font-weight:600;margin:.7rem 0 .9rem}
+.qtext{font-size:1.12rem;font-weight:600;margin:.7rem 0 .9rem;white-space:pre-line}
 .choices{display:grid;gap:.55rem}
 .choice{display:flex;gap:.75rem;align-items:flex-start;text-align:left;width:100%;cursor:pointer;border:2px solid var(--line);background:var(--card);border-radius:12px;padding:.65rem .8rem}
 .choice:hover:not(:disabled){border-color:var(--accent)}
