@@ -8,16 +8,21 @@ const UNITS = {
   10: 'การเงินดิจิทัลและภัยการเงิน', 11: 'การวางแผนการเงินตามช่วงชีวิต', 12: 'จิตวิทยาการเงิน'
 };
 const LETTERS = ['ก', 'ข', 'ค', 'ง'];
-/* mock index = position in this list; basic sets come first so saved progress keeps its index */
-const MOCKS = window.QUIZ.concat(window.QUIZ_ADV);
+/* mock index = position in this list; new categories go at the end so saved progress keeps its index */
+const MOCKS = window.QUIZ.concat(window.QUIZ_ADV, window.QUIZ_CH);
 const CATS = {
-  basic: { title: 'พื้นฐาน', from: 0, count: window.QUIZ.length, prefix: 'Mock ชุดที่',
+  basic: { title: 'พื้นฐาน', from: 0, count: window.QUIZ.length, unit: 'ชุด',
+    name: i => `Mock ชุดที่ ${i + 1}`,
     note: 'เน้นท่องจำและความเข้าใจพื้นฐาน ไม่ต้องใช้เครื่องคิดเลข' },
-  adv: { title: 'พลิกแพลง', from: window.QUIZ.length, count: window.QUIZ_ADV.length, prefix: 'Mock พลิกแพลง ชุดที่',
-    note: 'ยากขึ้น เน้นสถานการณ์ประยุกต์ การเปรียบเทียบ และจุดที่มักหลอก บางข้อมีตัวเลขง่าย ๆ ที่คิดในใจได้' }
+  adv: { title: 'พลิกแพลง', from: window.QUIZ.length, count: window.QUIZ_ADV.length, unit: 'ชุด',
+    name: i => `Mock พลิกแพลง ชุดที่ ${i + 1}`,
+    note: 'ยากขึ้น เน้นสถานการณ์ประยุกต์ การเปรียบเทียบ และจุดที่มักหลอก บางข้อมีตัวเลขง่าย ๆ ที่คิดในใจได้' },
+  chapter: { title: 'ท้ายบท', from: window.QUIZ.length + window.QUIZ_ADV.length, count: window.QUIZ_CH.length, unit: 'บท',
+    name: i => `คำถามท้ายบท บทที่ ${i + 1}`,
+    note: 'คำถามท้ายบทจากบทเรียน แยกตามบท ตัวเลือกเรียงตามต้นฉบับ พร้อมเฉลยอธิบายทุกข้อ' }
 };
-const catOf = m => m < CATS.adv.from ? 'basic' : 'adv';
-const mockName = m => `${CATS[catOf(m)].prefix} ${m - CATS[catOf(m)].from + 1}`;
+const catOf = m => Object.keys(CATS).find(k => m >= CATS[k].from && m < CATS[k].from + CATS[k].count);
+const mockName = m => CATS[catOf(m)].name(m - CATS[catOf(m)].from);
 const GLOSSARY = window.GLOSSARY;
 const app = document.getElementById('app');
 const $ = (s, el = document) => el.querySelector(s);
@@ -103,7 +108,7 @@ function choicesHtml(q, picked, reveal) {
   }).join('')}</div>`;
 }
 
-const answerHtml = q => `<div class="answer"><p><strong>เฉลย: ${LETTERS[q.a]}.</strong> ${esc(q.e)}</p>${slideHtml(q.img)}</div>`;
+const answerHtml = q => `<div class="answer"><p><strong>เฉลย: ${LETTERS[q.a]}.</strong> ${esc(q.e)}</p>${q.img ? slideHtml(q.img) : ''}</div>`;
 
 /* ---------- home ---------- */
 function renderHome() {
@@ -120,17 +125,19 @@ function renderHome() {
       status = `<span class="muted small">ครั้งล่าสุด ${scoreOf(questionsOf(m, s), s)}/${s.order.length}</span>`;
       buttons = `<button class="btn primary" data-start="${m}">ทำใหม่</button><a class="btn" href="#/result/${m}">ดูเฉลย</a>`;
     }
-    return `<div class="card"><div class="row between"><h3>${cat === CATS.adv ? 'พลิกแพลง ' : 'Mock '}ชุดที่ ${i + 1}</h3><span class="chip">${qs.length} ข้อ</span></div>${status}${best !== null ? `<span class="small">คะแนนสูงสุด <strong>${best}/${qs.length}</strong></span>` : ''}<div class="row">${buttons}</div></div>`;
+    const chapter = prefs.cat === 'chapter';
+    const title = chapter ? `บทที่ ${i + 1}` : `${cat === CATS.adv ? 'พลิกแพลง ' : 'Mock '}ชุดที่ ${i + 1}`;
+    return `<div class="card"><div class="row between"><h3>${title}</h3><span class="chip">${qs.length} ข้อ</span></div>${chapter ? `<span class="muted small">${esc(UNITS[i + 1])}</span>` : ''}${status}${best !== null ? `<span class="small">คะแนนสูงสุด <strong>${best}/${qs.length}</strong></span>` : ''}<div class="row">${buttons}</div></div>`;
   }).join('');
 
   const mode = (v, title, desc) => `<label class="mode ${prefs.mode === v ? 'on' : ''}"><input type="radio" name="mode" value="${v}" ${prefs.mode === v ? 'checked' : ''}><strong>${title}</strong><span>${desc}</span></label>`;
 
   app.innerHTML = `
     <h1>Mock สอบ Financial Planning</h1>
-    <p class="muted">ทั้งหมด ${MOCKS.length} ชุด รวม ${MOCKS.reduce((n, q) => n + q.length, 0)} ข้อ ปรนัย 4 ตัวเลือก ทุกชุดมีคำถามครบทั้ง ${Object.keys(UNITS).length} บท</p>
+    <p class="muted">Mock ${CATS.basic.count + CATS.adv.count} ชุด ชุดละ 60 ข้อ ครบทั้ง ${Object.keys(UNITS).length} บท และคำถามท้ายบทอีก ${CATS.chapter.count} บท รวม ${MOCKS.reduce((n, q) => n + q.length, 0)} ข้อ ปรนัย 4 ตัวเลือก</p>
     <h2>เลือกหมวดข้อสอบ</h2>
     <div class="modes">
-      ${Object.entries(CATS).map(([k, c]) => `<label class="mode ${cat === c ? 'on' : ''}"><input type="radio" name="cat" value="${k}" ${cat === c ? 'checked' : ''}><strong>${c.title} · ${c.count} ชุด</strong><span>${c.note}</span></label>`).join('')}
+      ${Object.entries(CATS).map(([k, c]) => `<label class="mode ${cat === c ? 'on' : ''}"><input type="radio" name="cat" value="${k}" ${cat === c ? 'checked' : ''}><strong>${c.title} · ${c.count} ${c.unit}</strong><span>${c.note}</span></label>`).join('')}
     </div>
     <h2>เลือกโหมดตรวจคำตอบ</h2>
     <div class="modes">
@@ -139,7 +146,7 @@ function renderHome() {
     </div>
     <p><label><input type="checkbox" id="shuffle" ${prefs.shuffle ? 'checked' : ''}> สลับลำดับข้อ (ถ้าไม่เลือก ข้อจะเรียงตามบท)</label></p>
     <p class="muted small">โหมดและการสลับข้อมีผลตอนกด "เริ่มทำ" / "ทำใหม่" ความคืบหน้าถูกบันทึกไว้ในเบราว์เซอร์ของเครื่องนี้</p>
-    <h2>เลือกชุดข้อสอบ: ${cat.title}</h2>
+    <h2>${prefs.cat === 'chapter' ? 'เลือกบท' : 'เลือกชุดข้อสอบ'}: ${cat.title}</h2>
     <div class="mocks">${cards}</div>`;
 
   app.onchange = e => {

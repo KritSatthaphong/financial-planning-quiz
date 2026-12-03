@@ -9,11 +9,14 @@ CATS = [
      'target': {1:48,2:40,3:32,4:40,5:48,6:24,7:40,8:64,9:32,10:32,11:40,12:40}},
     {'name': 'advanced', 'dir': 'source/adv', 'mocks': 5, 'seed': 2000,
      'target': {1:30,2:25,3:20,4:25,5:30,6:15,7:25,8:40,9:20,10:20,11:25,12:25}},
+    # end-of-chapter questions copied from the lessons: one set per unit, original order,
+    # the correct choice may be anywhere (marked with *), '#-|' means no slide
+    {'name': 'chapter', 'dir': 'source/chapter', 'ordered': True},
 ]
 
 gl, errors, seen = [], [], {}
 
-def parse(folder):
+def parse(folder, ordered=False):
     qs = []
     for u in range(1, 13):
         f = ROOT / folder / f'unit{u:02d}.txt'
@@ -28,11 +31,13 @@ def parse(folder):
                 deck = body
             elif c == '#':
                 page, text = body.split('|', 1)
-                cur = {'u': u, 'deck': deck, 'page': int(page), 'q': text.strip().replace(chr(92) + 'n', chr(10)), 'c': [], 'e': '', 'src': where}
+                cur = {'u': u, 'deck': deck, 'page': None if page.strip() == '-' else int(page), 'q': text.strip().replace(chr(92) + 'n', chr(10)), 'c': [], 'e': '', 'src': where, 'a': None}
                 qs.append(cur)
             elif c in '*-':
-                if c == '*' and cur['c']:
-                    errors.append(f'{where} correct choice not first')
+                if c == '*':
+                    if cur['a'] is not None: errors.append(f'{where} more than one correct choice')
+                    elif cur['c'] and not ordered: errors.append(f'{where} correct choice not first')
+                    cur['a'] = len(cur['c'])
                 cur['c'].append(body)
             elif c == '=':
                 cur['e'] = body
@@ -46,15 +51,25 @@ def parse(folder):
 
 out = []
 for cat in CATS:
-    qs = parse(cat['dir'])
+    qs = parse(cat['dir'], cat.get('ordered', False))
     for q in qs:
+        if q['a'] is None: errors.append(f"{q['src']} no correct choice")
         if len(q['c']) != 4: errors.append(f"{q['src']} has {len(q['c'])} choices")
         if len(set(q['c'])) != len(q['c']): errors.append(f"{q['src']} duplicate choices")
         if not q['e']: errors.append(f"{q['src']} no explanation")
-        if not (ROOT/'slides'/q['deck']/f"{q['page']}.webp").exists(): errors.append(f"{q['src']} missing slide {q['deck']}/{q['page']}")
+        if q['page'] is not None and not (ROOT/'slides'/q['deck']/f"{q['page']}.webp").exists(): errors.append(f"{q['src']} missing slide {q['deck']}/{q['page']}")
         if re.search(r'สไลด์|หน้านี้', q['q'] + ''.join(q['c'])): errors.append(f"{q['src']} refers to slides: {q['q']}")
         if q['q'] in seen: errors.append(f"{q['src']} duplicate question of {seen[q['q']]}")
         seen[q['q']] = q['src']
+
+    if cat.get('ordered'):
+        built = [[{'id': hashlib.md5(q['q'].encode()).hexdigest()[:8], 'u': q['u'], 'q': q['q'], 'c': q['c'], 'a': q['a'], 'e': q['e'],
+                   'img': f"slides/{q['deck']}/{q['page']}.webp" if q['page'] is not None else ''}
+                  for q in qs if q['u'] == u] for u in range(1, 13)]
+        print(f"== {cat['name']}: total {len(qs)}, per unit {[len(m) for m in built]}")
+        if not all(built): errors.append(f"{cat['name']}: every unit needs at least one question")
+        out.append(built)
+        continue
 
     target, n = cat['target'], cat['mocks']
     count = {u: sum(q['u'] == u for q in qs) for u in target}
@@ -112,6 +127,6 @@ if errors:
 data = ROOT / 'data'
 data.mkdir(exist_ok=True)
 dump = lambda v: json.dumps(v, ensure_ascii=False, separators=(',', ':'))
-(data/'questions.js').write_text('window.QUIZ=' + dump(out[0]) + ';\nwindow.QUIZ_ADV=' + dump(out[1]) + ';\n', encoding='utf-8')
+(data/'questions.js').write_text('window.QUIZ=' + dump(out[0]) + ';\nwindow.QUIZ_ADV=' + dump(out[1]) + ';\nwindow.QUIZ_CH=' + dump(out[2]) + ';\n', encoding='utf-8')
 (data/'glossary.js').write_text('window.GLOSSARY=' + dump(gl) + ';\n', encoding='utf-8')
 print('written')
